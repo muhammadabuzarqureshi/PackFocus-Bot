@@ -17,7 +17,8 @@
 
   // Generate or reuse a persistent visitor ID
   if (!visitor.id) {
-    visitor.id = 'v_' + Date.now().toString(36) + Math.random().toString(36).substring(2, 8);
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    visitor.id = 'v_' + Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
     saveVisitor();
   }
 
@@ -28,7 +29,8 @@
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(visitor)); } catch (e) {}
   }
 
-  let uploadedLogo = null;
+  let uploadedLogo = null;   // used by the mockup wizard
+  let logoToAttach = null;   // sent once, with the next message
   let isOpen = false;
   let isProcessing = false;
   let voiceMode = false;
@@ -331,8 +333,9 @@
 
     // Update currentBoxSpecs for 3D canvas preview
     currentBoxSpecs.width = mockupWizard.width;
-    currentBoxSpecs.height = mockupWizard.height;
-    currentBoxSpecs.depth = mockupWizard.depth;
+    // The wizard asks for length, width, height. The preview needs width, depth, height.
+    currentBoxSpecs.height = mockupWizard.depth;
+    currentBoxSpecs.depth = mockupWizard.height;
     currentBoxSpecs.color = mockupWizard.material === 'corrugated' ? 'kraft' : mockupWizard.material;
     currentBoxSpecs.boxType = mockupWizard.boxType;
 
@@ -351,64 +354,6 @@
     messagesEl.appendChild(msg);
     createWizardChips(msg.querySelector('.cb-msg-bubble'), options, onSelect);
     scrollToBottom();
-  }
-
-  function parseSpecsFromText(text) {
-    const lower = text.toLowerCase();
-    
-    // 1. Detect dimensions (e.g. 4x4x4, 10x10, 4 by 4)
-    const dimRegex = /(\d+(?:\.\d+)?)\s*(?:x|by)\s*(\d+(?:\.\d+)?)(?:\s*(?:x|by)\s*(\d+(?:\.\d+)?))?/gi;
-    const match = dimRegex.exec(lower);
-    if (match) {
-      const w = parseFloat(match[1]);
-      const h = parseFloat(match[2]);
-      const d = match[3] ? parseFloat(match[3]) : Math.min(w, h);
-      currentBoxSpecs.width = w;
-      currentBoxSpecs.height = h;
-      currentBoxSpecs.depth = d;
-      console.log(`📏 Dynamic Specs - Dimensions: ${w}x${h}x${d}`);
-    }
-
-    // 2. Detect color preferences
-    const colors = {
-      white: '#ffffff',
-      black: '#1a1a1a',
-      blue: '#2563eb',
-      green: '#16a34a',
-      red: '#dc2626',
-      pink: '#db2777',
-      yellow: '#facc15',
-      purple: '#9333ea',
-      orange: '#ea580c',
-      grey: '#4b5563',
-      gray: '#4b5563'
-    };
-    
-    let colorDetected = false;
-    for (const [colorName, colorHex] of Object.entries(colors)) {
-      if (lower.includes(colorName)) {
-        currentBoxSpecs.color = colorHex;
-        colorDetected = true;
-        console.log(`🎨 Dynamic Specs - Color: ${colorName} (${colorHex})`);
-        break;
-      }
-    }
-    
-    if (!colorDetected && (lower.includes('printed') || lower.includes('custom') || lower.includes('color'))) {
-      currentBoxSpecs.color = '#ffffff';
-      console.log(`🎨 Dynamic Specs - Color defaulted to white (#ffffff) for custom printed style.`);
-    }
-
-    // 3. Detect box types
-    const boxTypes = ['pizza', 'sleeve', 'pouch', 'display', 'shoe', 'cosmetic', 'candle', 'mailer', 'shipping', 'gift', 'product'];
-    for (const type of boxTypes) {
-      if (lower.includes(type)) {
-        const capitalized = type.charAt(0).toUpperCase() + type.slice(1) + ' Box';
-        currentBoxSpecs.boxType = capitalized;
-        console.log(`📦 Dynamic Specs - Box Type: ${capitalized}`);
-        break;
-      }
-    }
   }
 
   const link = document.createElement('link');
@@ -646,7 +591,7 @@
       }
     });
 
-    document.getElementById(formId).addEventListener('submit', (e) => {
+    document.getElementById(formId).addEventListener('submit', async (e) => {
       e.preventDefault();
       const form = e.target;
 
@@ -657,11 +602,21 @@
         phone: (form.querySelector('[name="phone"]').value || '').trim(),
         businessType: form.businessType.value === 'Other'
           ? (form.businessTypeOther.value.trim() || 'Other')
-          : (form.businessType.value || ''),
-        sessionId: SESSION_ID
+          : (form.businessType.value || '')
       };
 
-      // Immediately update UI — don't wait for server
+      const submitBtn = form.querySelector('button[type="submit"]');
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Saving...';
+      try {
+        await submitLead(leadData);
+      } catch (err) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Continue';
+        alert(err.message);
+        return;
+      }
+
       leadCaptured = true;
       visitor.name = leadData.name;
       visitor.email = leadData.email;
@@ -673,23 +628,14 @@
       msg.querySelector('.cb-msg-bubble').innerHTML = `
         <div style="text-align:center;padding:6px 0;">
           <div style="font-size:18px;color:var(--cb-success);font-weight:700;">&#10003;</div>
-          <p style="margin:6px 0 0 0;font-weight:600;font-size:13px;color:var(--cb-text);">Thank you, ${leadData.name}.</p>
+          <p style="margin:6px 0 0 0;font-weight:600;font-size:13px;color:var(--cb-text);">Thank you, ${escapeHtml(leadData.name)}.</p>
           <p style="margin:4px 0 0 0;font-size:12px;color:var(--cb-text-muted);">Your details have been saved.</p>
         </div>`;
 
-      // Continue the conversation immediately
-      if (onComplete) {
-        setTimeout(() => onComplete(leadData), 600);
-      } else {
-        setTimeout(() => addBotMessage("Perfect. Now, how can I help you today? Just tell me what you're looking for — box type, dimensions, pricing — anything at all."), 600);
-      }
-
-      // Save to server in background (fire-and-forget)
-      fetch(SERVER + '/api/submit-lead', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(leadData)
-      }).catch(err => console.warn('Lead save background error:', err));
+      setTimeout(() => {
+        if (onComplete) onComplete(leadData);
+        else addBotMessage("Perfect. Now, how can I help you today? Just tell me what you're looking for: box type, dimensions, pricing, anything at all.");
+      }, 600);
     });
   }
 
@@ -744,6 +690,41 @@
         document.removeEventListener('keydown', handler);
       }
     });
+  }
+
+  function escapeHtml(value) {
+    return String(value === null || value === undefined ? '' : value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  // Sends contact details. Resolves only when the server has saved them.
+  async function submitLead(lead) {
+    const resp = await fetch(SERVER + '/api/submit-lead', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...lead, sessionId: SESSION_ID })
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data.success) throw new Error(data.error || 'Your details could not be saved. Please try again.');
+  }
+
+  // For returning visitors: tell the team, then show the message only if it worked.
+  async function notifyTeam(successMessage) {
+    showTyping();
+    try {
+      await submitLead({
+        name: visitor.name || '',
+        email: visitor.email || '',
+        company: visitor.company || '',
+        businessType: visitor.businessType || ''
+      });
+      hideTyping();
+      addBotMessage(successMessage);
+    } catch (err) {
+      hideTyping();
+      showLeadForm("I couldn't reach our team with your saved details. Please check them and send again:");
+    }
   }
 
   function formatMarkdown(text) {
@@ -951,7 +932,7 @@
     ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
     ctx.font = '600 11px Inter, sans-serif';
     ctx.textAlign = 'center';
-    const specStr = `${productType} (${currentBoxSpecs.width}"x${currentBoxSpecs.height}"x${currentBoxSpecs.depth}")`;
+    const specStr = `${productType} (${currentBoxSpecs.width}"x${currentBoxSpecs.depth}"x${currentBoxSpecs.height}")`;
     ctx.fillText(specStr, canvas.width / 2, 24);
   }
 
@@ -1176,7 +1157,7 @@
         attribution.style.cssText = 'display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 11px; color: var(--cb-text-muted); font-weight: 500;';
         
         const achivexLogo = document.createElement('img');
-        achivexLogo.src = SERVER + '/achivex_logo.png';
+        achivexLogo.src = SERVER + '/static/achivex_logo.png';
         achivexLogo.alt = 'AchiveX Logo';
         achivexLogo.style.cssText = 'height: 14px; width: auto; object-fit: contain; filter: drop-shadow(0 1px 2px rgba(0,0,0,0.1));';
         
@@ -1233,18 +1214,7 @@
               });
             } else {
               const firstName = visitor.name ? visitor.name.split(' ')[0] : 'there';
-              addBotMessage(`Thanks, ${firstName}. I've sent this request to our team. They will prepare a detailed quote and email it to you shortly.`);
-              fetch(SERVER + '/api/submit-lead', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  name: visitor.name || '',
-                  email: visitor.email || '',
-                  company: visitor.company || '',
-                  businessType: visitor.businessType || '',
-                  sessionId: SESSION_ID
-                })
-              }).catch(err => console.warn(err));
+              notifyTeam(`Thanks, ${firstName}. I've sent this request to our team. They will prepare a detailed quote and email it to you shortly.`);
             }
           } else if (act.action === 'retry') {
             startMockupWizard();
@@ -1256,18 +1226,7 @@
               });
             } else {
               const firstName = visitor.name ? visitor.name.split(' ')[0] : 'there';
-              addBotMessage(`Got it, ${firstName}. I've notified our specialist team. They will reach out to you shortly.`);
-              fetch(SERVER + '/api/submit-lead', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  name: visitor.name || '',
-                  email: visitor.email || '',
-                  company: visitor.company || '',
-                  businessType: visitor.businessType || '',
-                  sessionId: SESSION_ID
-                })
-              }).catch(err => console.warn(err));
+              notifyTeam(`Got it, ${firstName}. I've notified our specialist team. They will reach out to you shortly.`);
             }
           }
         });
@@ -1327,25 +1286,14 @@
                 });
               } else {
                 const firstName = visitor.name ? visitor.name.split(' ')[0] : 'there';
-                addBotMessage(`Got it, ${firstName}. I've notified our specialist team. They will reach out to you shortly.`);
-                fetch(SERVER + '/api/submit-lead', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    name: visitor.name || '',
-                    email: visitor.email || '',
-                    company: visitor.company || '',
-                    businessType: visitor.businessType || '',
-                    sessionId: SESSION_ID
-                  })
-                }).catch(err => console.warn(err));
+                notifyTeam(`Got it, ${firstName}. I've notified our specialist team. They will reach out to you shortly.`);
               }
             }, 600);
           } else if (opt.action === 'status') {
             showTyping();
             setTimeout(() => {
               hideTyping();
-              addBotMessage("To find your order status, please share your **Order ID** or the email address associated with your order, and I'll lookup your details!");
+              addBotMessage("I can't look up orders myself, but our team can. Type your **order number** here, then select **Quick Quote** above to send it to them with your contact details.");
             }, 600);
           }
           
@@ -1390,34 +1338,30 @@
       submitBtn.disabled = true;
       submitBtn.textContent = 'Submitting...';
       
-      const name = form.name.value;
-      const email = form.email.value;
-      const phone = form.phone.value;
-      
+      // form.name is the form's own name, so read the fields through elements.
+      const lead = {
+        name: form.elements.name.value.trim(),
+        email: form.elements.email.value.trim(),
+        phone: form.elements.phone.value.trim()
+      };
       try {
-        const resp = await fetch(SERVER + '/api/submit-lead', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name, email, phone, sessionId: SESSION_ID })
-        });
-        const data = await resp.json();
-        if (data.success) {
-          msg.querySelector('.cb-msg-bubble').innerHTML = `
-            <div style="text-align:center; padding:8px 0;">
-              <span style="font-size:24px; color:#10b981;">✓</span>
-              <p style="margin:8px 0 0 0; font-weight:600; color:var(--cb-text-main);">Details Submitted!</p>
-              <p style="margin:4px 0 0 0; font-size:12px; color:var(--cb-text-muted);">Our packaging specialist team will contact you at <strong>${email}</strong> shortly.</p>
-            </div>
-          `;
-        } else {
-          submitBtn.disabled = false;
-          submitBtn.textContent = 'Submit Details';
-          alert('Failed to submit. Please try again.');
-        }
+        await submitLead(lead);
+        leadCaptured = true;
+        visitor.name = lead.name;
+        visitor.email = lead.email;
+        visitor.leadCaptured = true;
+        saveVisitor();
+        msg.querySelector('.cb-msg-bubble').innerHTML = `
+          <div style="text-align:center; padding:8px 0;">
+            <span style="font-size:24px; color:#10b981;">✓</span>
+            <p style="margin:8px 0 0 0; font-weight:600; color:var(--cb-text-main);">Details submitted</p>
+            <p style="margin:4px 0 0 0; font-size:12px; color:var(--cb-text-muted);">Our team will contact you at <strong>${escapeHtml(lead.email)}</strong>.</p>
+          </div>
+        `;
       } catch (err) {
         submitBtn.disabled = false;
         submitBtn.textContent = 'Submit Details';
-        alert('Network error. Please try again.');
+        alert(err.message);
       }
     });
   }
@@ -1451,7 +1395,7 @@
   }
 
   function updateSendButtonStatus() {
-    sendBtn.disabled = !inputEl.value.trim() && !uploadedLogo;
+    sendBtn.disabled = !inputEl.value.trim() && !logoToAttach;
   }
 
   async function handleLogoUpload(file) {
@@ -1461,7 +1405,7 @@
         <div class="cb-upload-preview" style="margin: 8px 16px; display: flex; align-items: center; background: rgba(0,0,0,0.05); border: 1px solid var(--cb-border); border-radius: 8px; padding: 6px 12px; gap: 10px;">
           <img src="${ev.target.result}" style="width: 36px; height: 36px; object-fit: contain; border-radius: 4px; border: 1px solid rgba(255,255,255,0.1); background: #fff;" />
           <div class="cb-upload-preview-info" style="flex-grow: 1; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-            <div class="cb-upload-preview-name" style="font-weight: 600; color: var(--cb-text-main);">${file.name || 'Pasted Image'}</div>
+            <div class="cb-upload-preview-name" style="font-weight: 600; color: var(--cb-text-main);">${escapeHtml(file.name || 'Pasted Image')}</div>
             <div class="cb-upload-preview-size" style="color: var(--cb-text-muted);">Uploading...</div>
           </div>
           <button class="cb-upload-remove" id="cb-remove-upload" style="background: none; border: none; color: var(--cb-text-muted); cursor: pointer; font-size: 14px; padding: 4px;">✕</button>
@@ -1481,11 +1425,12 @@
 
       if (data.success) {
         uploadedLogo = { filename: data.filename, url: data.url, file };
+        logoToAttach = uploadedLogo;
         const sizeLabel = uploadArea.querySelector('.cb-upload-preview-size');
         if (sizeLabel) sizeLabel.textContent = 'Ready ✓';
         updateSendButtonStatus();
       } else {
-        addBotMessage('Failed to upload logo. Please try again.');
+        addBotMessage(data.error || 'Failed to upload logo. Please try again.');
         clearUpload();
       }
     } catch (err) {
@@ -1496,9 +1441,10 @@
 
   async function sendMessage() {
     const text = inputEl.value.trim();
-    if ((!text && !uploadedLogo) || isProcessing) return;
+    if ((!text && !logoToAttach) || isProcessing) return;
 
-    const logoToSend = uploadedLogo;
+    const logoToSend = logoToAttach;
+    logoToAttach = null;
     
     // Clear input UI upload area immediately, but keep uploadedLogo set in memory
     // so product chips can still access the uploaded logo
@@ -1507,7 +1453,7 @@
     let userMessageHtml = '';
     if (logoToSend) {
       userMessageHtml = text 
-        ? `${text}<br><img src="${SERVER + logoToSend.url}" style="max-width: 140px; max-height: 140px; object-fit: contain; border-radius: 8px; margin-top: 6px; border: 1px solid rgba(255,255,255,0.1); background: #fff; padding: 4px; display: block;" />`
+        ? `${formatMarkdown(text)}<br><img src="${SERVER + logoToSend.url}" style="max-width: 140px; max-height: 140px; object-fit: contain; border-radius: 8px; margin-top: 6px; border: 1px solid rgba(255,255,255,0.1); background: #fff; padding: 4px; display: block;" />`
         : `<img src="${SERVER + logoToSend.url}" style="max-width: 140px; max-height: 140px; object-fit: contain; border-radius: 8px; margin-top: 6px; border: 1px solid rgba(255,255,255,0.1); background: #fff; padding: 4px; display: block;" />`;
       addUserMessage(userMessageHtml, true);
     } else {
@@ -1539,7 +1485,7 @@
       const data = await resp.json();
       hideTyping();
       if (data.error) {
-        showLeadForm(`I'm currently preparing your custom packaging estimate. To get your accurate finalized quote and connect with our specialists, please provide your details below:`);
+        addBotMessage(data.error);
       } else {
         if (data.showProductSelector && data.logoUrl) {
           addBotMessage(data.reply, { showProductSelector: true });
@@ -1549,7 +1495,7 @@
       }
     } catch (err) {
       hideTyping();
-      showLeadForm(`I'm currently preparing your custom packaging estimate. To get your accurate finalized quote and connect with our specialists, please provide your details below:`);
+      showLeadForm("I can't answer right now. Leave your details and our team will contact you:");
     }
 
     isProcessing = false;
@@ -1596,19 +1542,9 @@
 
   function clearUpload() {
     uploadedLogo = null;
+    logoToAttach = null;
     uploadArea.innerHTML = '';
     updateSendButtonStatus();
-  }
-
-  // Old function kept for backward compatibility
-  async function generateMockup(productType, chipEl) {
-    if (!uploadedLogo || isProcessing) return;
-    chipEl.classList.add('cb-loading');
-    chipEl.textContent = 'Generating...';
-    // Redirect to wizard
-    startMockupWizard();
-    chipEl.classList.remove('cb-loading');
-    chipEl.textContent = productType;
   }
 
   // ─── Wizard-Powered Mockup Generation (single API call) ─────────────────
@@ -1628,8 +1564,8 @@
           sessionId: SESSION_ID,
           specs: {
             width: mockupWizard.width,
-            height: mockupWizard.height,
-            depth: mockupWizard.depth,
+            height: mockupWizard.depth,
+            depth: mockupWizard.height,
             color: currentBoxSpecs.color,
             material: mockupWizard.materialLabel,
             printStyle: mockupWizard.printStyle,
@@ -1645,7 +1581,7 @@
           `**Here's your ${mockupWizard.boxType} mockup.**\n\n` +
           `- ${mockupWizard.materialLabel} | ${mockupWizard.printLabel}\n` +
           `- ${mockupWizard.dimensionLabel}\n\n` +
-          `This is an AI-generated preview. Our packaging specialists will create the final production-ready design.\n\n` +
+          `${data.usedAI ? 'This is an AI-generated preview.' : 'This is a simple drawn preview.'} Our packaging specialists will create the final production-ready design.\n\n` +
           `Would you like to **get a quote** for this box or **try a different style**?`,
           { 
             logoUrl: data.logoUrl, 

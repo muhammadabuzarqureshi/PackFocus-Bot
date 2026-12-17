@@ -49,6 +49,9 @@ node_modules/
 dist/
 build/
 uploads/
+
+# Customer details from the lead form
+data/
 test.mp3
 ngrok
 *.exe

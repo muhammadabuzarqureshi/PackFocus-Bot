@@ -154,6 +154,12 @@
       white-space: pre-wrap;
     }
 
+    .info-card p code {
+      display: inline;
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+
     .info-card ul {
       padding-left: 20px;
       margin-top: 10px;
@@ -190,7 +196,7 @@
     <div class="info-card">
       <h2>✨ Features</h2>
       <ul>
-        <li>🤖 AI-powered conversations via Google Gemini / OpenRouter</li>
+        <li>🤖 AI conversations through Google Gemini or OpenRouter</li>
         <li>📦 Product information and catalog browsing</li>
         <li>🖼️ Logo upload with AI mockup generation</li>
         <li>💬 Multi-turn conversation memory</li>
@@ -203,9 +209,9 @@
       <h2>⚙️ Configuration</h2>
       <p>Edit the <strong>.env</strong> file to customize:</p>
       <ul>
-        <li><strong>AI_PROVIDER</strong> — choose "gemini" or "openrouter"</li>
-        <li><strong>OPENROUTER_API_KEY</strong> — Your OpenRouter API key</li>
-        <li><strong>OPENROUTER_MODEL</strong> — Model name e.g., google/gemma-4-31b-it:free</li>
+        <li><strong>ALLOWED_ORIGINS</strong> — Websites that may show the widget, e.g. https://www.your-site.com</li>
+        <li><strong>GEMINI_API_KEY</strong> — Google Gemini key (used first)</li>
+        <li><strong>OPENROUTER_API_KEY</strong> — OpenRouter key (used when Gemini is not available)</li>
         <li><strong>COMPANY_NAME</strong> — Your client's company name</li>
         <li><strong>COMPANY_DESCRIPTION</strong> — Brief company description</li>
         <li><strong>PRODUCT_CATALOG</strong> — Comma-separated list of products/services</li>

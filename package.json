@@ -1,19 +1,29 @@
 {
-  "name": "gemini-chatbot-widget",
-  "version": "1.0.0",
-  "description": "Embeddable AI chatbot widget powered by Gemini for WordPress sites",
+  "name": "packfocus-bot",
+  "version": "1.1.0",
+  "description": "Embeddable AI chat widget for packaging companies, with logo mockups, lead capture and voice replies",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node server.js"
+    "dev": "node --watch server.js",
+    "test": "node --test"
   },
   "dependencies": {
-    "@google/genai": "^1.0.0",
-    "express": "^4.21.0",
-    "multer": "^1.4.5-lts.1",
-    "cors": "^2.8.5",
-    "dotenv": "^16.4.5",
-    "sharp": "^0.33.5",
-    "nodemailer": "^6.9.13"
+    "@google/genai": "^3.11.1",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
+    "multer": "^2.5.0",
+    "nodemailer": "^10.6.7",
+    "sharp": "^0.35.6"
+  },
+  "author": "Muhammad Abu Zar Qureshi",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.9"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/muhammadabuzarqureshi/PackFocus-Bot.git"
   }
 }
